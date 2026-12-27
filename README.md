@@ -13,28 +13,46 @@ On this Windows installation, if python resolves to the Microsoft Store alias, u
 ## Arcade
 
 Click a menu item or use Up, Down and Enter. Use the arrow keys to steer.
-Collect every dot and orb. Power orbs grant seven seconds of frightened mode.
-Dots earn 10 points, orbs 50, ghosts 200 and a cleared level 500.
-Select Next level to continue. The two supplied course maps precede generated mazes.
-Ghost speed increases with level. Terrain slows movement using a scaled penalty.
-The routing objective uses the full entry costs below.
+Choose Play Game and select an unlocked board. Starting at any unlocked level
+begins a fresh run with three lives and zero points. Clearing the board automatically
+unlocks and loads the next one. The fifth clear ends the run. Total time counts
+active play across the selected stages, excluding pauses and intermissions.
+Dots earn 10 points, power pellets 50, ghosts 200 and a cleared level 500.
+Each stage record counts points earned on that board, including its clear bonus.
+
+| Board | Normal speed (tiles/s) | Power seconds | Pink lookahead | Orange chase radius |
+|---|---:|---:|---:|---:|
+| The Classic | 2.65 | 7 | 2 | 3 |
+| The Crossroads | 2.95 | 6.5 | 3 | 4 |
+| The Labyrinth | 3.25 | 6 | 4 | 5 |
+| The Trap | 3.55 | 5.5 | 5 | 6 |
+| The Final Chase | 3.85 | 5 | 6 | 7 |
+
+The cabinet tunnel links both edges of row 13. A* uses wrapped horizontal distance
+on that board. The player cannot enter the pink gate. Captured ghosts return as
+eyes along the ghost grid, then wait in the pen until power mode ends.
+Cherries on the lower border indicate progress and are decorative.
+The difficulty setting scales ghost speed independently of search costs.
 
 - Esc pauses, resumes or leaves a lab. R restarts a game from play, pause or game over.
-- E toggles explored dots and route lines. HUD underlines match algorithm colors.
+- E toggles explored dots and route lines. HUD labels match algorithm colors.
   The number after each algorithm counts explored cells in its last search.
 - 1 through 4 cycle individual assignments at the next routing decision.
   Red pursues, pink looks ahead, cyan flanks and orange roams until close.
   Frightened ghosts temporarily flee using local distance.
 - F11 toggles fullscreen. Settings includes difficulty, paths, master volume,
-  music and the original mansion theme. Customize changes color and accessories.
-- save.json stores preferences, the best score and eight completed game scores.
+  and music. Customize changes color and accessories.
+- save.json stores unlocked boards, stage records, preferences, the best score and eight completed game scores.
   Graphics and sound are procedural. The game continues without an audio device.
 
 ## Demonstration
 
 Choose AI Simulation for a large search view, Presentation for formulas and
 pseudocode, or Algorithm Comparison for simultaneous maps and measured results.
-Each experiment runs all three searches from P to S on the same map.
+The AI Lab selector opens all five boards immediately. Press L to reopen it.
+Each experiment runs all three searches from the player spawn to the first power
+pellet in reading order. M also cycles through the two original weighted course
+maps, which use their P and S markers. Campaign steps cost one, including tunnels.
 Space pauses or resumes. N or Right pauses and advances one expansion per
 unfinished search. R resets, M changes maps and Up/Down change speed.
 In the single-map views use Tab or 1, 2, 3 to switch the displayed search.
@@ -61,8 +79,12 @@ Repeat runs before interpreting small timing differences.
 
 ## Code
 
-main.py handles game state, movement and targeting. gfx.py and mansion.py render
-the themes. interface.py handles menus, input and display scaling. lab.py drives
+main.py handles game state, movement and targeting. levels.py validates the layouts in
+campaign/ and holds the speed, fear and targeting configuration. Each file uses
+# for walls, . for dots, o for power, _ for empty corridors, P and F for spawns,
+x for the house and = for the gate. Add a numbered file and a CONFIG entry
+to extend the campaign. gfx.py draws the grid,
+sprites.py supplies animation frames and art.py provides bitmap type. interface.py handles menus, input and display scaling. lab.py drives
 the three educational screens. algos.py shares one incremental search engine
 between the arcade and lab and preserves the original path and explored-list API.
 test_game.py uses dummy SDL drivers and isolates save writes.

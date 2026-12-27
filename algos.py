@@ -2,9 +2,15 @@ import heapq
 
 COSTS = {'.': 1, 'h': 2, 'b': 5, '~': 10}
 
+class TunnelGrid(list):
+    """Only open pairs of horizontal endpoints connect."""
+
+
 def neighbors(g, c):
     for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
         r, k = c[0] + dr, c[1] + dc
+        if dc and isinstance(g,TunnelGrid):
+            k %= len(g[0])
         if 0 <= r < len(g) and 0 <= k < len(g[0]) and g[r][k] != '#':
             yield r, k
 
@@ -51,6 +57,9 @@ class Search:
                 continue
             self.dist[n], self.parent[n] = cost, cur
             h = manhattan(n,self.goal) if self.method else 0
+            if self.method and isinstance(self.grid,TunnelGrid):
+                # Wrapped Manhattan is a lower bound even away from the tunnel.
+                h = min(h,abs(n[0]-self.goal[0])+len(self.grid[0])-abs(n[1]-self.goal[1]))
             priority = h if self.method == 1 else cost+h
             heapq.heappush(self.heap,(priority,n))
             self.frontier.add(n)

@@ -2,15 +2,16 @@ import array, json, math, random, time
 from pathlib import Path
 import pygame
 import algos
+import art
+from levels import LEVELS, HOME, EXIT
 from interface import Interface
 
 ROOT = Path(__file__).parent
-T, COLS, ROWS, HUD = 32, 25, 17, 56
-W, H = COLS * T, ROWS * T + HUD
-TERRAIN = {'.': (12, 12, 32), 'h': (20, 62, 36), 'b': (84, 54, 30), '~': (18, 58, 120)}
-GHOSTS = [('Chase', 0, (255,64,85)), ('Intercept', 1, (255,129,205)),
-          ('Flank', 2, (60,232,255)), ('Roam', 2, (255,158,54))]
-SKINS = [(255, 220, 0), (0, 230, 180), (255, 110, 180), (120, 200, 255)]
+T, COLS, HUD = 18, 25, 44
+W, H = 800, 600
+GHOSTS = [('Blinky',0,(255,0,0)), ('Pinky',1,(255,184,255)),
+          ('Inky',2,(0,255,255)), ('Clyde',2,(255,184,82))]
+SKINS = [(255, 255, 0), (0, 230, 180), (255, 110, 180), (120, 200, 255)]
 HATS = ['None', 'Cap', 'Bow', 'Glasses']
 SPEEDS = {'Easy': 2.6, 'Normal': 3.3, 'Hard': 4.1}
 
@@ -20,31 +21,9 @@ def load_save():
         data.update(json.loads((ROOT / 'save.json').read_text()))
     except (OSError, ValueError):
         pass
+    data.setdefault('unlocked',1)
+    data.setdefault('stage_best',{})
     return data
-
-def random_maze(seed):
-    rnd = random.Random(seed)
-    g = [['#'] * COLS for _ in range(ROWS)]
-    g[1][1], stack = '.', [(1, 1)]
-    while stack:
-        r, c = stack[-1]
-        opts = [(a, b) for a, b in ((r+2, c), (r-2, c), (r, c+2), (r, c-2))
-                if 0 < a < ROWS-1 and 0 < b < COLS-1 and g[a][b] == '#']
-        if not opts:
-            stack.pop()
-            continue
-        a, b = rnd.choice(opts)
-        g[a][b] = g[(a+r)//2][(b+c)//2] = '.'
-        stack.append((a, b))
-    for r in range(1, ROWS-1):
-        for c in range(1, COLS-1):
-            if g[r][c] == '#' and rnd.random() < .25:
-                g[r][c] = '.'
-            if g[r][c] == '.' and rnd.random() < .08:
-                g[r][c] = rnd.choice('hhb~')
-    for r, c, ch in [(1,1,'P'), (15,23,'F'), (1,23,'F'), (15,1,'F'), (3,21,'o'), (13,3,'o'), (9,11,'o'), (5,5,'o')]:
-        g[r][c] = ch
-    return [''.join(row) for row in g]
 
 def tune():
     notes = [262, 330, 392, 523, 392, 330, 294, 349, 440, 587, 440, 349]
@@ -60,7 +39,7 @@ class Mover:
         self.t, self.dir = 0.0, (0, 1)
     def pos(self):
         r = self.cell[0] + (self.next[0] - self.cell[0]) * self.t
-        c = self.cell[1] + (self.next[1] - self.cell[1]) * self.t
+        c = self.cell[1] + self.dir[1] * self.t
         return c * T + T / 2, r * T + T / 2 + HUD
     def step(self, dt, speed, g, choose):
         if self.cell == self.next:
@@ -68,6 +47,8 @@ class Mover:
             if self.next == self.cell:
                 return False
             self.dir = (self.next[0] - self.cell[0], self.next[1] - self.cell[1])
+        if abs(self.dir[1])>1:
+            self.dir = (0,-1 if self.dir[1]>0 else 1)
         cost = algos.COSTS[g[self.next[0]][self.next[1]]]
         self.t += dt * speed / (1 + (cost - 1) * .15)
         if self.t >= 1:
@@ -81,7 +62,7 @@ class Game(Interface):
         pygame.init()
         pygame.display.set_caption('Pac-Man: Haunted Maze')
         self.setup_ui()
-        self.font, self.big = pygame.font.Font(None, 30), pygame.font.Font(None, 72)
+        self.font, self.big = art.Bitmap(2), art.Bitmap(4)
         self.data = load_save()
         self.methods = self.data.setdefault('methods',[m for _,m,_ in GHOSTS])
         self.effects = {}
@@ -91,6 +72,10 @@ class Game(Interface):
                 samples = array.array('h',(int(4200*math.sin(math.tau*freq*i/22050)*(1-i/size))
                                            for i in range(size)))
                 self.effects[name] = pygame.mixer.Sound(buffer=samples.tobytes())
+            # Short rising pulse sweep for a board clear.
+            sweep = array.array('h',(int(4400*(1-i/15000)*
+                math.sin(math.tau*(330*i+.037*i*i)/22050)) for i in range(15000)))
+            self.effects['clear'] = pygame.mixer.Sound(buffer=sweep.tobytes())
             self.music = tune()
         except pygame.error:
             self.music = None
@@ -105,6 +90,8 @@ class Game(Interface):
             effect.play()
 
     def save(self):
+        if hasattr(self,"stage_start"):
+            self.record_stage()
         self.data['best'] = max(self.data.get('best',0),getattr(self,'score',0))
         (ROOT / 'save.json').write_text(json.dumps(self.data))
 
@@ -114,45 +101,57 @@ class Game(Interface):
             if self.data['music']:
                 self.music.play(-1)
 
-    def load_level(self, n):
-        files = sorted((ROOT / 'maps').glob('*.txt'))
-        lines = files[n].read_text().split() if n < len(files) else random_maze(random.randrange(10**6))
-        self.grid = [['.' if ch in 'PFSo' else ch for ch in l] for l in lines]
-        find = lambda s: [(r, c) for r, l in enumerate(lines) for c, ch in enumerate(l) if ch == s]
-        self.pac = Mover(find('P')[0])
-        self.ghosts = [Mover(c) for c in find('F')[:3]]
+    def load_level(self, n: int):
+        self.stage = LEVELS[n]
+        self.stage_start = getattr(self,"score",0)
+        self.grid = self.stage.grid()
+        self.ghost_grid = self.stage.grid(ghosts=True)
+        self.pac = Mover(self.stage.find('P')[0])
+        self.ghosts = [Mover(c) for c in self.stage.find('F')]
         self.paths = [([], [])] * len(GHOSTS)
-        self.power = set(find('o'))
-        _, reach = algos.dijkstra(self.grid, self.pac.cell, None)
-        self.cells = reach
-        self.power.intersection_update(reach)
-        self.dots = set(reach) - self.power - {self.pac.cell}
-        self.ghosts = [g for g in self.ghosts if g.cell in reach]
-        while len(self.ghosts)<len(GHOSTS):
-            occupied = [self.pac.cell]+[g.cell for g in self.ghosts]
-            home = max(reach,key=lambda c:min(algos.manhattan(c,p) for p in occupied))
-            self.ghosts.append(Mover(home))
+        self.power = set(self.stage.find('o'))
+        self.dots = set(self.stage.find('.'))
+        self.cells = algos.dijkstra(self.grid,self.pac.cell,None)[1]
+        self.walkable = set(self.cells)
+        self.returning = set()
         self.respawn = [0.0]*len(GHOSTS)
         self.dying = 0
         self.patrol = None
+        self.release = [0,0.4,1.6,2.1]
         self.level, self.fear, self.ready = n, 0, 2.0
         self.want = (0, 0)
 
-    def new_game(self):
+    def new_game(self, start=0):
         self.save()
         self.elapsed = 0
         self.score, self.lives = 0, 3
-        self.load_level(0)
+        self.load_level(start)
         self.state = 'play'
 
-    def end_game(self):
+    def record_stage(self):
+        records = self.data['stage_best']
+        key = str(self.level+1)
+        records[key] = max(records.get(key,0),self.score-self.stage_start)
+
+    def clear_level(self):
+        self.score += 500
+        self.record_stage()
+        self.data['unlocked'] = max(self.data['unlocked'],min(len(LEVELS),self.level+2))
+        self.state = 'clear'
+        self.clear_time = 2.2
+        self.sound('clear')
+        self.save()
+
+    def end_game(self, won=False):
+        self.record_stage()
         self.data['scores'] = sorted(self.data['scores'] + [[self.score, self.level + 1, time.strftime('%d/%m %H:%M')]], reverse=True)[:8]
         self.save()
-        self.state, self.sel = 'over', 0
+        self.state, self.sel = ('victory' if won else 'over'), 0
 
     def pac_choose(self, m):
         for d in (self.want, m.dir):
             n = (m.cell[0] + d[0], m.cell[1] + d[1])
+            n = (n[0],n[1]%COLS)
             if d != (0, 0) and n in algos.neighbors(self.grid, m.cell):
                 return n
         return m.cell
@@ -161,8 +160,9 @@ class Game(Interface):
         player = self.pac.cell
         if i == 1:
             ahead = player
-            for _ in range(4):
+            for _ in range(self.stage.lookahead):
                 step = tuple(a+b for a,b in zip(ahead,self.pac.dir))
+                step = (step[0],step[1]%COLS)
                 if step not in algos.neighbors(self.grid,ahead):
                     break
                 ahead = step
@@ -173,7 +173,7 @@ class Game(Interface):
             flank = min(algos.neighbors(self.grid,player),
                         key=lambda c: -algos.manhattan(c,red))
             return flank if flank != mover.cell else player
-        if i == 3 and algos.manhattan(player,mover.cell)>4:
+        if i == 3 and algos.manhattan(player,mover.cell)>self.stage.chase_radius:
             if self.patrol in (None,mover.cell) or random.random()<.08:
                 self.patrol = random.choice(self.cells)
             if self.patrol != mover.cell:
@@ -181,6 +181,9 @@ class Game(Interface):
         return player
 
     def ghost_choose(self, i, m):
+        if m.cell not in self.walkable:
+            path = algos.astar(self.ghost_grid,m.cell,EXIT)[0]
+            return path[1]
         if self.fear > 0:
             self.paths[i] = ([],[])
             return max(algos.neighbors(self.grid, m.cell), key=lambda n: algos.manhattan(n, self.pac.cell) + random.random())
@@ -189,11 +192,24 @@ class Game(Interface):
         return run.path[1] if len(run.path)>1 else m.cell
 
     def update(self, dt):
+        if self.state=='clear':
+            self.clear_time -= dt
+            if self.clear_time<=0:
+                if self.level+1==len(LEVELS):
+                    self.end_game(won=True)
+                else:
+                    self.load_level(self.level+1)
+                    self.state = 'play'
+            return
         if self.dying:
             self.dying = max(0,self.dying-dt)
             if not self.dying:
                 if not self.lives:
                     return self.end_game()
+                self.release = [0,0.4,1.6,2.1]
+                self.patrol = None
+                self.returning.clear()
+                self.respawn = [0.0]*4
                 self.pac = Mover(self.pac.home)
                 self.ghosts = [Mover(x.home) for x in self.ghosts]
                 self.paths = [([],[])]*len(GHOSTS)
@@ -213,64 +229,44 @@ class Game(Interface):
             if c in self.power:
                 self.power.remove(c)
                 self.score += 50
-                self.fear = 7
+                self.fear = self.stage.fear
                 self.sound('power')
                 self.paths = [([],[])]*len(GHOSTS)
-        speed = SPEEDS[self.data['level']] + self.level * .15
+        if not self.dots and not self.power:
+            return self.clear_level()
+        speed = self.stage.speed * SPEEDS[self.data['level']] / SPEEDS['Normal']
         for i, g in enumerate(self.ghosts):
+            if self.release[i]>0:
+                self.release[i] -= dt
+                continue
+            if i in self.returning:
+                dest = HOME
+                if g.cell == dest and g.next == dest:
+                    self.returning.remove(i)
+                    self.respawn[i] = self.fear + .2
+                else:
+                    g.step(dt,12,self.ghost_grid,lambda m: algos.astar(self.ghost_grid,m.cell,dest)[0][1])
+                continue
             if self.respawn[i]>0:
                 self.respawn[i] -= dt
                 continue
-            g.step(dt, speed * (.6 if self.fear else 1), self.grid, lambda m, i=i: self.ghost_choose(i, m))
-            if math.dist(g.pos(), self.pac.pos()) < T * .6:
+            g.step(dt, speed * (.6 if self.fear else 1), self.ghost_grid, lambda m, i=i: self.ghost_choose(i, m))
+            dx,dy = (abs(a-b) for a,b in zip(g.pos(),self.pac.pos()))
+            dx = min(dx,COLS*T-dx)
+            if math.hypot(dx,dy) < T * .6:
                 if self.fear:
                     self.score += 200
                     self.sound('catch')
-                    self.respawn[i] = self.fear + .2
-                    self.ghosts[i] = Mover(g.home)
+                    self.returning.add(i)
+                    self.paths[i] = ([],[])
                 else:
                     self.lives -= 1
                     self.sound('hit')
                     self.dying = .75
                     return
-        if not self.dots and not self.power:
-            self.score += 500
-            self.state,self.sel = 'victory',0
-            self.save()
-
     def text(self, s, y, color=(255, 255, 255), font=None, x=None):
         img = (font or self.font).render(s, True, color)
         self.screen.blit(img, img.get_rect(center=(x or W // 2, y)))
-
-    def draw_pac(self, x, y, r, angle, moving=True):
-        color = SKINS[self.data['skin']]
-        mouth = abs(math.sin(self.clock_t * 12)) * .8 if moving else .35
-        pts = [(x, y)]
-        for k in range(25):
-            a = angle + mouth / 2 + (math.tau - mouth) * k / 24
-            pts.append((x + math.cos(a) * r, y + math.sin(a) * r))
-        pygame.draw.polygon(self.screen, color, pts)
-        pygame.draw.circle(self.screen, (0, 0, 0), (x + r*.1, y - r*.5), r*.14)
-        hat = HATS[self.data['hat']]
-        if hat == 'Cap':
-            pygame.draw.rect(self.screen, (230, 40, 50), (x - r*.7, y - r*1.15, r*1.3, r*.45), border_radius=5)
-            pygame.draw.rect(self.screen, (230, 40, 50), (x, y - r*.85, r*1.2, r*.18))
-        elif hat == 'Bow':
-            for s in (-1, 1):
-                pygame.draw.polygon(self.screen, (255, 50, 130), [(x - r*.2, y - r*.9), (x - r*.2 + s*r*.6, y - r*1.3), (x - r*.2 + s*r*.6, y - r*.5)])
-        elif hat == 'Glasses':
-            pygame.draw.circle(self.screen, (240, 240, 240), (x + r*.15, y - r*.45), r*.32, 3)
-            pygame.draw.line(self.screen, (240, 240, 240), (x - r*.15, y - r*.45), (x - r*.8, y - r*.4), 3)
-
-    def draw_ghost(self, x, y, color, d=(0, 1)):
-        y += math.sin(self.clock_t * 6 + x / 40) * 2
-        pygame.draw.circle(self.screen, color, (x, y - 2), 13)
-        wave = int(self.clock_t * 8) % 2 * 3
-        pts = [(x-13, y-2), (x+13, y-2)] + [(x + 13 - k*26/6, y + 13 - ((k + wave//3) % 2) * 5) for k in range(7)]
-        pygame.draw.polygon(self.screen, color, pts)
-        for s in (-5, 5):
-            pygame.draw.circle(self.screen, (255, 255, 255), (x+s, y-4), 4)
-            pygame.draw.circle(self.screen, (20, 20, 90), (x+s + d[1]*2, y-4 + d[0]*2), 2)
 
     def base_options(self):
         d = self.data
